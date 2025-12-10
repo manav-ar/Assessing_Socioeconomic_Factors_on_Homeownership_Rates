@@ -1,0 +1,786 @@
+---
+title: "DSAN 5100 Project"
+format: 
+ html:
+  embed-resources: true
+  code-fold: true
+  code-summary: "Show the code"
+
+---
+
+```{r}
+library(ipumsr) |> suppressPackageStartupMessages()
+library(tidyverse) |> suppressPackageStartupMessages()
+options(scipen=999)
+options(repr.plot.width=20, repr.plot.height=8)
+```
+
+```{r}
+data <- read_ipums_micro(ddi = '~/MS DSAN/5100/5100-group-project/data/usa_00007.xml', data = '~/MS DSAN/5100/5100-group-project/data/usa_00007.csv.gz') |>
+    # drop columns that won't be used. These are primairly columns which contain specific census data that can be used for more advanced analysis
+    select(-c(SAMPLE, SERIAL, CBSERIAL, HHWT, CLUSTER, STRATA, PERNUM, PERWT)) |>
+    # income is missing if 999998 and N/A if 999999 so we drop these
+    # ownership is N/A if 0, so we drop these
+    filter(INCWAGE <= 999998, OWNERSHP > 0)
+print(paste('Number of observations: ', nrow(data)))
+head(data)
+
+
+
+```
+
+
+
+## Question 1: How do homeownership rates vary across U.S. states and regions, and what socioeconomic factors influence them?
+
+### Hypothesis 1.1: Homeownership and Income
+
+Null Hypothesis (H₀): There is no relationship between income and homeownership rates.
+
+Alternate Hypothesis (H₁): Income is associated with homeownership rates.
+
+
+
+
+```{r}
+OWNERSHP_labels <- ipums_val_labels(data$OWNERSHP)
+print(OWNERSHP_labels)
+#data$OWNERSHP <- as.factor(data$OWNERSHP)
+
+data$own_cat <- cut(data$OWNERSHP,
+                         breaks = c(0, 1, 2),
+                         labels = c("Owned or being bought (loan)","Rented"),
+                         include.lowest = TRUE)
+
+data$own_cat <- as.factor(data$own_cat)
+data$OWNERSHP <- as.factor(data$OWNERSHP)
+
+print(table(data$OWNERSHP))
+print(table(data$own_cat))
+
+```
+
+```{r}
+
+# Chi-square test for income quartiles and homeownership
+data$income_quartile <- cut(data$INCWAGE, unique(quantile(data$INCWAGE, probs = seq(0, 1, 0.1), na.rm = TRUE)), include.lowest = TRUE,  dig.lab = 7)
+
+
+chi_sq_income <- chisq.test(table(data$income_quartile, data$own_cat))
+print(chi_sq_income)
+
+plot(data$income_quartile)
+
+# Visualization: Homeownership by income splits
+ggplot(data, aes(x = income_quartile, fill = own_cat)) +
+  geom_bar(position = "fill", width =0.8) +
+  labs(title = "Homeownership by Income Groups", x = "Income Quartile", y = "Proportion") +
+  scale_x_discrete(guide = guide_axis(angle = 65)) +
+  theme_minimal()
+
+```
+
+```{r}
+
+data_filt <- data %>% filter(INCWAGE > 0) 
+
+data_filt$income_quartile <- cut(data_filt$INCWAGE, unique(quantile(data_filt$INCWAGE, probs = seq(0, 1, 0.1), na.rm = TRUE)), include.lowest = TRUE,  dig.lab = 5)
+
+
+chi_sq_income <- chisq.test(table(data_filt$income_quartile, data_filt$own_cat))
+print(chi_sq_income)
+
+plot(data_filt$income_quartile)
+
+# Visualization: Homeownership by income splits
+ggplot(data_filt, aes(x = income_quartile, fill = own_cat)) +
+  geom_bar(position = "fill", width =0.8) +
+  labs(title = "Homeownership by Income Groups", x = "Income Quartile", y = "Proportion") +
+  scale_x_discrete(guide = guide_axis(angle = 65))+
+  theme_minimal()
+
+
+# Interpretation:
+# - Significant p-value indicates a dependence between income and homeownership.
+# - Bar chart shows proportional differences in ownership across quartiles.
+
+```
+
+
+
+
+### Hypothesis 1.2: Homeownership and Educational Attainment
+
+
+Null Hypothesis (H₀): There is no difference in educational attainment between homeowners and renters.
+
+Alternate Hypothesis (H₁): Educational attainment differs between homeowners and renters.
+
+
+
+
+```{r}
+EDUC_labels <- ipums_val_labels(data$EDUC)
+print(EDUC_labels)
+
+unique(data$EDUC)
+
+data$educ_cat <- cut(data$EDUC,
+                         breaks = c(-1, 0, 1,2,6 ,10,12),
+                         labels = c("N/A or no schooling", "Elementary School", "Middle School","High School","College", "Advanced"),
+                         include.lowest = TRUE)
+
+
+
+```
+
+```{r}
+
+# Contingency table of ownership status and educational attainment
+table_educ_ownership <- table(data$educ_cat, data$own_cat)
+
+# Perform Chi-Square Test of Independence
+chi_square_test <- chisq.test(table_educ_ownership)
+
+# Print results
+chi_square_test
+
+# Visualize the relationship with a mosaic plot
+#mosaicplot(
+#  table_educ_ownership, 
+#  main = "Ownership Status by Educational Attainment",
+#  xlab = "Educational Attainment", 
+#  ylab = "Ownership Status",
+#  color = TRUE
+#)
+
+spineplot(  table_educ_ownership, 
+  main = "Ownership Status by Educational Attainment",
+  xlab = "Educational Attainment", 
+  ylab = "Ownership Status")
+
+
+ownership_educ_table <- as.data.frame(table(data$educ_cat, data$own_cat))
+colnames(ownership_educ_table) <- c("educ_cat", "own_cat", "Count")
+
+# Plot: Stacked bar chart
+ggplot(ownership_educ_table, aes(x = educ_cat, y = Count, fill = own_cat)) +
+  geom_bar(stat = "identity", position = "fill") +
+  scale_y_continuous(labels = scales::percent) +
+  labs(
+    title = "Proportion of Ownership Status by Educational Attainment",
+    x = "Educational Attainment",
+    y = "Proportion",
+    fill = "Ownership Status"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+# Logistic regression: Predicting ownership based on education
+
+#data <- data %>% 
+#    mutate(
+#        own_cat = ifelse(OWNERSHP==1, 1, 0),
+#    )
+
+drop_values <- c("N/A or no schooling") 
+datas <- data %>% filter(!(educ_cat %in% drop_values))
+
+logistic_model <- glm(own_cat ~ educ_cat, data = datas, family = "binomial")
+
+# Summary of the model
+summary(logistic_model)
+
+# Create a data frame of predicted probabilities
+datas$predicted_prob <- predict(logistic_model, type = "response")
+
+# Plot: Predicted probabilities
+ggplot(datas, aes(x = educ_cat, y = predicted_prob)) +
+  geom_point(aes(color = OWNERSHP), position = position_jitter(width = 0.2, height = 0), alpha = 0.6) +
+  stat_summary(fun = mean, geom = "line", aes(group = 1), color = "blue", size = 1.2) +
+  labs(
+    title = "Predicted Probability of Ownership by Education Level",
+    x = "Educational Attainment",
+    y = "Predicted Probability of Homeownership"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+
+
+### Hypothesis 1.3: Homeownership and Race/Ethnicity
+
+Null Hypothesis (H₀): There is no relationship between race/ethnicity and homeownership rates.
+
+Alternate Hypothesis (H₁): Race/ethnicity is associated with homeownership rates.
+
+
+
+
+```{r}
+
+race_labels <- ipums_val_labels(data$RACE)
+print(race_labels)
+
+data$race_cat <- cut(data$RACE,
+                         breaks = c(0, 1,2,3,4,5,6,7,8,9),
+                         labels = c("White", "Black/African American","American Indian or Alaska Native","Chinese",
+                                    "Japanese","Other Asian or Pacific Islander","Other race, nec","Two major races",
+                                    "Three or more major races"),
+                         include.lowest = TRUE)
+
+```
+
+```{r}
+
+# Chi-square test for race and homeownership
+print(table(data$race_cat, data$own_cat))
+chi_sq_race <- chisq.test(table(data$RACE, data$own_cat))
+print(chi_sq_race)
+
+# Visualization: Homeownership by race
+ggplot(data, aes(x = race_cat, fill = own_cat)) +
+  geom_bar(position = "fill") +
+  labs(title = "Homeownership by Race/Ethnicity", x = "Race/Ethnicity", y = "Proportion") +
+  theme_minimal()+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+# Interpretation:
+# - Significant p-value indicates a relationship between race and homeownership.
+# - Proportional differences are visualized in the bar chart.
+
+```
+
+
+
+
+## Question 2: How does educational attainment vary across states and demographic groups?
+
+### Hypothesis 2.1: Education and Region Differences
+
+Null Hypothesis (H₀): Educational attainment does not differ across states.
+
+Alternate Hypothesis (H₁): Educational attainment differs across states.
+
+
+
+```{r}
+
+region_labels <- ipums_val_labels(data$REGION)
+print(region_labels)
+
+table(data$REGION)
+
+data$region_cat <- cut(data$REGION,
+                         breaks = c(0, 15,25,35,45),
+                         labels = c("Northeast", "Mid West", "South", "West" ),
+                         include.lowest = TRUE)
+
+table(data$region_cat)
+
+```
+
+```{r}
+
+drop_values <- c("N/A or no schooling", "Elementary School", "Middle School") 
+data1 <- data %>% filter(!(educ_cat %in% drop_values))
+data1$educ_cat <- droplevels(data1$educ_cat)
+
+educ_region_table <- as.data.frame(prop.table(table(data1$region_cat, data1$educ_cat), margin = 2))
+colnames(educ_region_table) <- c("Region", "Education", "Proportion")
+
+print(educ_region_table)
+
+ggplot(educ_region_table, aes(x = Education, y = Proportion, fill = Region)) +
+  geom_bar(stat = "identity") +
+  labs(
+    title = "Proportion of Education Levels by State",
+    x = "Education",
+    y = "Proportion",
+    fill = "Region"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+ggplot(educ_region_table, aes(x = Education, y = Proportion, fill = Region)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  facet_wrap(~ Region, scales = "free") +
+  labs(title = "Variation in Qualification by Region",
+       x = "Education Level", y = "Proportion",
+       fill = "Region") +
+  theme_minimal() #+
+  #theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+```{r}
+
+table(data1$region_cat, data1$educ_cat)
+
+```
+
+```{r}
+
+# Kruskal-Wallis test for educational attainment across states
+kruskal_test <- kruskal.test(educ_cat ~ region_cat, data = data)
+print(kruskal_test)
+
+# Interpretation:
+# - Significant p-value indicates differences in educational attainment across states.
+# - Boxplot highlights state-level disparities in education levels.
+
+```
+
+
+
+### Hypothesis 2.2: Education and Race/Ethnicity
+
+
+Null Hypothesis (H₀): Educational attainment does not differ by race/ethnicity.
+
+Alternate Hypothesis (H₁): Educational attainment differs by race/ethnicity.
+
+
+
+```{r}
+
+drop_values <- c("Other race, nec", "Two major races", "Three or more major races") 
+data1 <- data1 %>% filter(!(race_cat %in% drop_values))
+data1$race_cat <- droplevels(data1$race_cat)
+
+
+# Create a contingency table of EDUC and RACE
+education_race_table <- table(data1$educ_cat, data1$race_cat)
+
+# Perform Chi-Square test
+chi_square_test <- chisq.test(education_race_table)
+print(chi_square_test)
+
+
+# Perform Fisher's Exact Test
+#fisher_test <- fisher.test(education_race_table, workspace = 8e5)
+#print(fisher_test)
+
+
+chi_square_mc <- chisq.test(education_race_table, simulate.p.value = TRUE, B = 10)
+print(chi_square_mc)
+
+education_race_df <- as.data.frame(prop.table(education_race_table), margin = 2)#as.data.frame(education_race_table)
+colnames(education_race_df) <- c("Education", "Race", "Count")
+
+# Stacked bar plot
+ggplot(education_race_df, aes(x = Race, y = Count, fill = Education)) +
+  geom_bar(stat = "identity") +
+  labs(
+    title = "Stacked Bar Plot of Education Levels by Race/Ethnicity",
+    x = "Race/Ethnicity",
+    y = "Count",
+    fill = "Education Level"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+ggplot(education_race_df, aes(x = Education, y = Count, fill = Race)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  facet_wrap(~ Race, scales = "free") +
+  labs(title = "Variation in Qualification by Race",
+       x = "Education Level", y = "Proportion",
+       fill = "Race") +
+  theme_minimal() +
+  theme(legend.position = "none", axis.text.x = element_text(angle = 15, hjust = 1))
+
+
+# Interpretation:
+# - Significant F-statistic suggests mean education differences by race.
+# - Boxplots provide a visual comparison of education levels across racial groups.
+
+```
+
+```{r}
+
+education_race_df
+
+```
+
+
+
+
+### Hypothesis 2.3: Education and Gender
+
+Null Hypothesis (H₀): Educational attainment does not differ by gender.
+
+Alternate Hypothesis (H₁): Educational attainment differs by gender.
+Statistical Tests:
+
+
+
+
+```{r}
+
+gender_labels <- ipums_val_labels(data$SEX)
+print(gender_labels)
+
+table(data$SEX)
+
+data$gender_cat <- cut(data$SEX,
+                         breaks = c(0, 1,2),
+                         labels = c("M", "F"),
+                         include.lowest = TRUE)
+
+table(data$gender_cat)
+
+
+
+```
+
+```{r}
+
+
+drop_values <- c("N/A or no schooling", "Elementary School", "Middle School") 
+data1 <- data %>% filter(!(educ_cat %in% drop_values))
+data1$educ_cat <- droplevels(data1$educ_cat)
+
+education_gender_table <- table(data1$educ_cat, data1$gender_cat)
+print(education_gender_table)
+
+# Chi-Square Test
+chi_test <- chisq.test(education_gender_table)
+print(chi_test)
+
+education_gender_df <- as.data.frame(prop.table(education_gender_table), margin=2)
+colnames(education_gender_df) <- c("Education", "Gender", "Proportion")
+
+
+
+ggplot(education_gender_df, aes(x = Education, y = Proportion, fill = Gender)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  facet_wrap(~ Gender, scales = "free") +
+  labs(title = "Variation in Qualification by Gender",
+       x = "Education Level", y = "Proportion",
+       fill = "Gender") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+# Stacked Bar Plot
+ggplot(education_gender_df, aes(x = Education, y = Proportion, fill = Gender)) +
+  geom_bar(stat = "identity", position = "stack") +
+  labs(title = "Education Levels by Gender", x = "Education Level", y = "Count") +
+  theme_minimal()+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+spineplot(education_gender_table,   main = " Educational Attainment by Gender",
+  xlab = "Educational Attainment", 
+  ylab = "Gender")
+
+ggplot(education_gender_df, aes(x = Education, y = Gender, fill = Proportion)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(low = "lightblue", high = "darkblue") +
+  labs(title = "Heatmap of Education Levels and Gender", x = "Education", y = "Gender") +
+  theme_minimal()+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+
+
+### Hypothesis 2.4: Education and Homeownership
+
+Null Hypothesis (H₀): Education is not associated with homeownership rates.
+
+Alternate Hypothesis (H₁): Education is associated with homeownership rates.
+
+
+
+```{r}
+chi_sq_educ_home <- chisq.test(table(data$educ_cat, data$own_cat))
+print(chi_sq_educ_home)
+
+education_homeownership_df <- as.data.frame(table(data$educ_cat, data$own_cat))
+colnames(education_homeownership_df) <- c("education", "ownership", "Freq")
+head(education_homeownership_df)
+
+ggplot(education_homeownership_df, aes(x = education, y = Freq, fill = ownership)) +
+  geom_bar(stat = "identity", position = "fill") +  # position = "fill" shows proportions
+  labs(title = "Proportion of Homeownership by Education Level", 
+       x = "Education Level", y = "Proportion") +
+  scale_y_continuous(labels = scales::percent) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+ggplot(education_homeownership_df, aes(x = education, y = Freq, fill = ownership)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  labs(title = "Homeownership Counts by Education Level", 
+       x = "Education Level", y = "Count") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+spineplot(table(data$educ_cat, data$own_cat), main = " Ownership by Educational Attainment",
+  xlab = "Educational Attainment", 
+  ylab = "Ownership")
+
+ggplot(education_homeownership_df, aes(x = education, y = ownership, fill = Freq)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(low = "lightblue", high = "darkblue") +
+  labs(title = "Heatmap of Homeownership by Education Level", 
+       x = "Education Level", y = "Homeownership", fill = "Count") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+# Multinomial logistic regression: Homeownership by education level
+library(nnet)
+multinom_model <- multinom(own_cat ~ educ_cat + region_cat, data = data)
+summary(multinom_model)
+
+
+prediction_data <- expand.grid(educ_cat = unique(data$educ_cat),
+                               region_cat = unique(data$region_cat))
+prediction_data$predicted <- predict(multinom_model, newdata = prediction_data, type = "probs")
+
+# Convert to long format for plotting
+
+prediction_long <- pivot_longer(prediction_data, 
+                                cols = starts_with("predicted"), 
+                                names_to = "own_cat", 
+                                values_to = "probability")
+
+# Plot predicted probabilities
+
+ggplot(prediction_long, aes(x = educ_cat, y = probability, fill = own_cat)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  facet_wrap(~ region_cat) +
+  labs(title = "Predicted Homeownership Probabilities by Education and Region",
+       x = "Education Level", y = "Predicted Probability",
+       fill = "Ownership Category") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+# Extract the model coefficients
+coef_matrix <- summary(multinom_model)$coefficients
+
+# Calculate odds ratios (by exponentiating the coefficients)
+odds_ratios <- exp(coef_matrix)
+
+# Convert odds ratios to a tidy format
+odds_ratio_df <- as.data.frame(odds_ratios)
+odds_ratio_df$own_cat <- rownames(odds_ratio_df)
+
+# Reshape the data for plotting
+odds_ratio_long <- pivot_longer(odds_ratio_df, 
+                                cols = -own_cat,  # Exclude the 'own_cat' column
+                                names_to = "educ_cat", 
+                                values_to = "odds_ratio")
+
+# Plot the odds ratios
+ggplot(odds_ratio_long, aes(x = educ_cat, y = odds_ratio, fill = own_cat)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  labs(title = "Odds Ratios for Education Levels by Ownership Category",
+       x = "Education Level", y = "Odds Ratio",
+       fill = "Ownership Category") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+# Interaction plot for probabilities
+ggplot(prediction_long, aes(x = educ_cat, y = probability, fill = region_cat)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  facet_wrap(~ own_cat) +
+  labs(title = "Interaction Effects of Education and Region on Ownership",
+       x = "Education Level", y = "Predicted Probability",
+       fill = "Region") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+# Interpretation:
+# - Chi-square test explores association between education and ownership.
+# - Regression estimates education's predictive impact on ownership likelihood.
+# Predicted Probabilities Plot: Shows ownership probabilities across education and region combinations.
+#Odds Ratios Plot: Visualizes the impact of education on ownership categories, making coefficients interpretable.
+#Interaction Effects Plot: Highlights how education and region together influence ownership outcomes.
+
+```
+
+
+
+## Primary Question 3: How does income distribution vary across states, and what factors drive income disparities?
+ 
+### Hypothesis 3.1: Income and Regional Trends
+
+Null Hypothesis (H₀): Average incomes do not differ by region.
+
+Alternate Hypothesis (H₁): Average incomes differ by region.
+
+
+
+```{r}
+
+
+# ANOVA test: Compare income (INCWAGE) across different regions (REGION)
+anova_result <- aov(INCWAGE ~ region_cat, data = data)
+summary(anova_result)
+
+# Post-hoc test if ANOVA shows significance (Tukey's HSD for pairwise comparisons)
+tukey_result <- TukeyHSD(anova_result)
+summary(tukey_result)
+
+# Plot the distribution of income across regions
+ggplot(data, aes(x = region_cat, y = INCWAGE, fill=region_cat)) +
+  geom_boxplot() +
+  labs(title = "Income Distribution Across Regions", x = "Region", y = "Income") +
+  theme_minimal()
+
+
+# Interpretation:
+# - Significant F-statistic indicates income disparities across regions.
+# - Boxplot reveals regional income distributions.
+#The ANOVA test will give you an F-statistic and a p-value. If the p-value is below your chosen significance level (e.g., 0.05), you can reject the null hypothesis and conclude that income differs across regions.
+#The Tukey HSD test provides pairwise comparisons between regions if the ANOVA is significant, showing which regions have significantly different incomes.
+#The boxplot visualizes the income distribution across regions, helping to identify patterns and differences.
+```
+
+
+
+### Hypothesis 3.2: Income and Education
+
+Null Hypothesis (H₀): Income is not associated with education levels.
+
+Alternate Hypothesis (H₁): Income is associated with education levels.
+
+
+
+
+```{r}
+
+
+data_subset <- data %>% sample_n(size = 1000)
+kruskal_test_result <- kruskal.test(INCWAGE ~ educ_cat, data = data_subset)
+kruskal_test_result
+
+kruskal_test_result <- kruskal.test(INCWAGE ~ gender_cat, data = data_subset)
+kruskal_test_result
+
+kruskal_test_result <- kruskal.test(INCWAGE ~ region_cat, data = data_subset)
+kruskal_test_result
+
+kruskal_test_result <- kruskal.test(INCWAGE ~ race_cat, data = data_subset)
+kruskal_test_result
+
+
+# Visualize income distribution by education category using boxplots
+ggplot(data, aes(x = educ_cat, y = INCWAGE, fill=educ_cat)) +
+  geom_boxplot() +
+  labs(title = "Income Distribution Across Education Levels", x = "Education Level", y = "Income") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+```
+
+```{r}
+
+data2 <- data1 %>% filter(INCWAGE > 0) 
+
+data2$income_quartile <- cut(data2$INCWAGE, unique(quantile(data2$INCWAGE, probs = seq(0, 1, 0.05), na.rm = TRUE)), include.lowest = TRUE,  dig.lab = 5)
+
+a <- as.data.frame(prop.table(table(data2$income_quartile, data2$educ_cat)), margin=2)
+colnames(a) <- c("Income", "Education", "Proportion")
+
+b <- as.data.frame(prop.table(table(data2$income_quartile, data2$race_cat)), margin=2)
+colnames(b) <- c("Income", "Race", "Proportion")
+
+c <- as.data.frame(prop.table(table(data2$income_quartile, data2$region_cat)), margin=2)
+colnames(c) <- c("Income", "Region", "Proportion")
+
+d <- as.data.frame(prop.table(table(data2$income_quartile, data2$gender_cat)), margin=2)
+colnames(d) <- c("Income", "Gender", "Proportion")
+
+
+first_label <- levels(data2$income_quartile)[1] 
+last_label <- levels(data2$income_quartile)[length(levels(data2$income_quartile))]
+
+
+ggplot(a, aes(x = Income, y = Proportion, fill = Education)) +
+  geom_bar(stat = "identity", position = "dodge") + scale_x_discrete(breaks = c(first_label, last_label), labels = c("$4","$790K" ))+ 
+  facet_wrap(~ Education, scales = "free") +
+  labs(title = "Variation in Income by Education",
+       x = "Education Level", y = "Proportion",
+       fill = "Race") +
+  theme_minimal() +
+  theme(legend.position = "none", axis.text.x = element_text(angle = 0, hjust = 1))
+
+
+ggplot(b, aes(x = Income, y = Proportion, fill = Race)) +
+  geom_bar(stat = "identity", position = "dodge") + scale_x_discrete(breaks = c(first_label, last_label), labels = c("$4","$790K" ))+ 
+  facet_wrap(~ Race, scales = "free") +
+  labs(title = "Variation in Income by Race",
+       x = "Race", y = "Proportion",
+       fill = "Race") +
+  theme_minimal() +
+  theme(legend.position = "none", axis.text.x = element_text(angle = 0, hjust = 1))
+
+ggplot(c, aes(x = Income, y = Proportion, fill = Region)) +
+  geom_bar(stat = "identity", position = "dodge") + scale_x_discrete(breaks = c(first_label, last_label), labels = c("$4","$790K" ))+ 
+  facet_wrap(~ Region, scales = "free") +
+  labs(title = "Variation in Income by Region",
+       x = "Region", y = "Proportion",
+       fill = "Region") +
+  theme_minimal() +
+  theme(legend.position = "none", axis.text.x = element_text(angle = 0, hjust = 1))
+
+ggplot(d, aes(x = Income, y = Proportion, fill = Gender)) +
+  geom_bar(stat = "identity", position = "dodge") + scale_x_discrete(breaks = c(first_label, last_label), labels = c("$4","$790K" ))+ 
+  facet_wrap(~ Gender, scales = "free") +
+  labs(title = "Variation in Income by Gender",
+       x = "Gender", y = "Proportion",
+       fill = "Gender") +
+  theme_minimal() +
+  theme(legend.position = "none", axis.text.x = element_text(angle = 0, hjust = 1))
+
+
+
+
+
+
+
+
+```
+
+```{r}
+
+levels(data2$income_quartile)[1] [1]
+
+```
+
+
+### Hypothesis 3.3: Income and Race/Ethnicity
+
+Null Hypothesis (H₀): Income does not differ by race/ethnicity.
+
+Alternate Hypothesis (H₁): Income differs by race/ethnicity.
+
+
+
+
+```{r}
+
+data_subset <- data[1:1000, ]
+# Kruskal-Wallis test for income across racial groups
+kruskal_income_race <- kruskal.test(INCWAGE ~ race_cat, data = data_subset)
+print(kruskal_income_race)
+
+# Visualization: Boxplot of income by race
+ggplot(data, aes(x = race_cat, y = INCWAGE, fill = race_cat)) +
+  geom_boxplot() +
+  labs(title = "Income Distribution by Race/Ethnicity", x = "Race/Ethnicity", y = "Income") +
+  theme_minimal()+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+# Interpretation:
+# - Test examines income disparities across racial groups.
+
+
+```
+

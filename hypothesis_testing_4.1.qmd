@@ -1,0 +1,124 @@
+---
+title: Hypothesis Testing 4.1
+author: Jaden Wang
+format: 
+  pdf:
+    geometry: a4paper,scale=0.8
+
+---
+
+```{r}
+library(ipumsr) |> suppressPackageStartupMessages()
+library(tidyverse) |> suppressPackageStartupMessages()
+library(dplyr)
+library(broom)
+```
+
+## We first clean the data following the same precedure:
+
+```{r}
+data <- read_ipums_micro(ddi = './data/usa_00007.xml', data = './data/usa_00007.csv.gz') |>
+    # drop columns that won't be used. These are primairly columns which contain specific census data that can be used for more advanced analysis
+    select(-c(SAMPLE, SERIAL, CBSERIAL, HHWT, CLUSTER, STRATA, PERNUM, PERWT)) |>
+    # income is missing if 999998 and N/A if 999999 so we drop these
+    # ownership is N/A if 0, so we drop these
+    filter(INCWAGE <= 999998, OWNERSHP > 0)
+print(paste('Number of observations: ', nrow(data)))
+head(data)
+
+```
+
+### Below are the relevant labels for reference:
+
+```{r}
+EDUC_labels <- ipums_val_labels(data$EDUC)
+OWNERSHP_labels <- ipums_val_labels(data$OWNERSHP)
+print(EDUC_labels)
+print(OWNERSHP_labels)
+edu_colors <- c("#000000", "#007FFF", "#00BFFF", "#00FFBF", "#00FF80", "#40FF00", "#80FF00", "#BFFF00", "#FFFF00", "#FFBF00", "#FF8000", "#FF4000", "#FF0000")
+```
+
+## Primary Question 4: What are the interactions between socioeconomic factors and their impact on homeownership?
+### Hypothesis 4.1: Income and Education
+- Variables:
+    - Dependent: OWNERSHP (categorical)
+    - Independent: INCWAGE (numerical), EDUC (ordinal)
+- Methods:
+    - Interaction term in a logistic regression model to test if the effect of income on homeownership is moderated by education.
+
+```{r}
+# Make sure data are of the right type
+data <- data %>%
+  mutate(
+    OWNERSHP = ifelse(OWNERSHP==1, 1, 0),
+    EDUC = as.ordered(EDUC)
+  )
+# create glm model
+logit_model <- glm(
+  OWNERSHP ~ INCWAGE * EDUC,
+  data = data,
+  family = binomial(link = "logit")
+)
+
+summary(logit_model)
+#print output
+tidy_output <- tidy(logit_model)
+print(tidy_output)
+
+library(ggplot2)
+library(ggeffects)
+
+# get predicted probabilities
+interaction_effect <- ggpredict(logit_model, terms = c("INCWAGE", "EDUC"))
+
+# Plot the result of regression model
+ggplot(interaction_effect, aes(x = x, y = predicted, color=group)) +
+  geom_line() +
+  labs(
+    title = "Interaction Between Income and Education on Homeownership",
+    x = "Income",
+    y = "Predicted Probability of Homeownership",
+  ) +
+  scale_colour_manual(
+    name = "Legend",
+    values = edu_colors,
+    breaks = EDUC_labels$val,
+    labels = EDUC_labels$lbl) +
+    theme_minimal()
+```
+
+```{r}
+ggplot(interaction_effect, aes(x = x, y = predicted, color = group, fill = group)) +
+  geom_line() +  
+  geom_ribbon(aes(ymin = conf.low, ymax =conf.high), alpha =0.2) + 
+  labs(
+    title = "Confidence Intervals of Interaction Between Income and Education on Homeownership",
+    x = "Income",
+    y = "Predicted Probability of Homeownership"
+  ) +
+  scale_colour_manual(
+    name = "Education Levels",
+    values = edu_colors,
+    breaks = EDUC_labels$val,
+    labels = EDUC_labels$lbl
+  ) +
+  scale_fill_manual(
+    name = "Education Levels",
+    values = edu_colors,
+    breaks = EDUC_labels$val,
+    labels = EDUC_labels$lbl
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+```
+> Warmer colors indicate higher education level
+
+
+### Conclusion:
+
+The regression model reveals a consistent positive interaction between education level and housing ownership, indicating that individuals with higher levels of education are more likely to own a house. This relationship is further supported by the relatively narrow confidence intervals observed for individuals with higher education, suggesting a relatively higher level of certainty in income predictions for this group.
+
+For populations with lower levels of education, the effect of income in housing ownership becomes more inconsistent. This is evidenced by the larger confidence intervals in the regression analysis, which indicate greater variability and uncertainty in housing ownership predictions for these individuals. The broader confidence intervals may reflect a range of other factors that have a more pronounced effect on income for less-educated populations, leading to less predictability in the observed interactions.
+
+This divergence highlights how education not only plays a significant role in housing ownership determination but also introduces stability in the expected outcomes, with higher education levels providing more predictable and consistent housing ownership trends compared to lower levels of education.
